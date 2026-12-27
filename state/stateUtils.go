@@ -62,7 +62,7 @@ func checkComponentType(ctx context.Context, client daprc.Client, componentName 
 // to use with different storage components in DAPR.
 func fetchFileNamingComponent(client daprc.Client, componentName string) (string, error) {
 	log.Debug().Str("component_name", componentName).Msg("Determining file naming parameter for component")
-	
+
 	ctx := context.Background()
 	componentType, err := checkComponentType(ctx, client, componentName)
 	if err != nil {
@@ -92,7 +92,7 @@ func fetchFileNamingComponent(client daprc.Client, componentName string) (string
 			Str("component_type", componentType).
 			Msg("Unknown component type, using generic 'unknown' parameter name")
 	}
-	
+
 	return paramName, nil
 }
 
@@ -109,7 +109,7 @@ func generateStandardSharedStorageLocation(storageroot string, crawlid string, f
 
 	if local {
 		path := filepath.Join(storageroot, crawlid, foldername)
-		if err := os.MkdirAll(path, 0755); err != nil {
+		if err := os.MkdirAll(path, 0o700); err != nil {
 			log.Error().
 				Err(err).
 				Str("path", path).
@@ -123,13 +123,14 @@ func generateStandardSharedStorageLocation(storageroot string, crawlid string, f
 			Msg("Created local shared storage location")
 		return result, nil
 	}
-	
+
 	result := storageroot + "/" + crawlid + "/" + foldername + "/" + filename
 	log.Debug().
 		Str("path", result).
 		Msg("Generated remote shared storage location")
 	return result, nil
 }
+
 // generateStandardStorageLocation creates a standardized path for storing post data
 // based on storage root, crawl ID, execution ID, channel name, and post ID.
 func generateStandardStorageLocation(storageroot string, crawlid string, crawlexecutionid string, channelname string, postid string, local bool) (string, error) {
@@ -144,7 +145,7 @@ func generateStandardStorageLocation(storageroot string, crawlid string, crawlex
 
 	if local {
 		path := filepath.Join(storageroot, crawlid, crawlexecutionid, channelname)
-		if err := os.MkdirAll(path, 0755); err != nil {
+		if err := os.MkdirAll(path, 0o700); err != nil {
 			log.Error().
 				Err(err).
 				Str("path", path).
@@ -158,7 +159,7 @@ func generateStandardStorageLocation(storageroot string, crawlid string, crawlex
 			Msg("Created local post storage location")
 		return result, nil
 	}
-	
+
 	result := storageroot + "/" + crawlid + "/" + crawlexecutionid + "/" + channelname + "/" + postid
 	log.Debug().
 		Str("path", result).
@@ -179,7 +180,7 @@ func generateStandardStorageLocationForChannels(storageroot string, crawlid stri
 
 	if local {
 		path := filepath.Join(storageroot, crawlid, crawlexecutionid, channelname)
-		if err := os.MkdirAll(path, 0755); err != nil {
+		if err := os.MkdirAll(path, 0o700); err != nil {
 			log.Error().
 				Err(err).
 				Str("path", path).
@@ -193,7 +194,7 @@ func generateStandardStorageLocationForChannels(storageroot string, crawlid stri
 			Msg("Created local channel storage location")
 		return result, nil
 	}
-	
+
 	result := storageroot + "/" + crawlid + "/" + crawlexecutionid + "/" + channelname
 	log.Debug().
 		Str("path", result).

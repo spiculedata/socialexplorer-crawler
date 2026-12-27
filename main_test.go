@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -112,7 +114,7 @@ func TestValidateSamplingMethod(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validateSamplingMethod(tt.platform, tt.samplingMethod, tt.urlList, tt.urlFile, "")
-			
+
 			if tt.expectError {
 				if err == nil {
 					t.Errorf("Expected error but got none")
@@ -134,7 +136,7 @@ func TestValidateSamplingMethodSupportedMethods(t *testing.T) {
 	// Test that the correct methods are supported for each platform
 	telegramMethods := []string{"channel", "snowball"}
 	youtubeMethods := []string{"channel", "random", "snowball"}
-	
+
 	// Test Telegram supported methods
 	for _, method := range telegramMethods {
 		err := validateSamplingMethod("telegram", method, []string{"https://t.me/test"}, "", "")
@@ -142,7 +144,7 @@ func TestValidateSamplingMethodSupportedMethods(t *testing.T) {
 			t.Errorf("Telegram should support method '%s', but got error: %s", method, err.Error())
 		}
 	}
-	
+
 	// Test YouTube supported methods
 	for _, method := range youtubeMethods {
 		var urlList []string
@@ -179,8 +181,8 @@ func TestValidateSamplingMethodDaprJobMode(t *testing.T) {
 
 // Helper function to check if a string contains a substring
 func containsString(s, substr string) bool {
-	return len(substr) == 0 || (len(s) >= len(substr) && s[:len(substr)] == substr) || 
-		   (len(s) > len(substr) && containsStringHelper(s, substr))
+	return len(substr) == 0 || (len(s) >= len(substr) && s[:len(substr)] == substr) ||
+		(len(s) > len(substr) && containsStringHelper(s, substr))
 }
 
 func containsStringHelper(s, substr string) bool {
@@ -190,4 +192,22 @@ func containsStringHelper(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// TestDefaultStorageRootNotUnderTemp verifies that the default --storage-root
+// is not under /tmp. The storage root holds the Telegram session database and
+// credentials.json; under /tmp with world-readable permissions, any local user
+// (or another container sharing the volume) could read them.
+func TestDefaultStorageRootNotUnderTemp(t *testing.T) {
+	flag := rootCmd.PersistentFlags().Lookup("storage-root")
+	if flag == nil {
+		t.Fatalf("storage-root flag not found on root command")
+	}
+	def := flag.DefValue
+	if filepath.IsAbs(def) && filepath.Dir(def) == os.TempDir() {
+		t.Errorf("default storage root %q must not be directly under the system temp directory", def)
+	}
+	if def == os.TempDir() || def == filepath.Join(os.TempDir(), "crawl") {
+		t.Errorf("default storage root %q must not be inside /tmp", def)
+	}
 }

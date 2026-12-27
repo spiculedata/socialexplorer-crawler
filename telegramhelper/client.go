@@ -245,7 +245,7 @@ func (s *RealTelegramService) InitializeClientWithConfig(storagePrefix string, c
 	if cfg.TDLibDatabaseURL != "" {
 
 		// Ensure the directory exists
-		err := os.MkdirAll(uniquePath, 0755)
+		err := os.MkdirAll(uniquePath, 0o700)
 		if err != nil {
 			log.Warn().Err(err).Msgf("Failed to create unique directory %s for database", uniquePath)
 		}
@@ -310,9 +310,10 @@ func (s *RealTelegramService) InitializeClientWithConfig(storagePrefix string, c
 		filesDir = filepath.Join(storagePrefix, "state", ".tdlib", "files")
 	}
 
-	// Ensure directories exist
-	os.MkdirAll(dbDir, 0755)
-	os.MkdirAll(filesDir, 0755)
+	// Ensure directories exist. The TDLib session database and the files it stores are
+	// sensitive, so these directories are private to the running user.
+	os.MkdirAll(dbDir, 0o700)
+	os.MkdirAll(filesDir, 0o700)
 
 	log.Info().Msgf("Using TDLib database directory: %s", dbDir)
 
@@ -505,16 +506,18 @@ func downloadAndExtractTarballFromReader(reader io.Reader, targetDir string) err
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			err := os.MkdirAll(targetPath, os.ModePerm)
+			err := os.MkdirAll(targetPath, 0o700)
 			if err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			err := os.MkdirAll(filepath.Dir(targetPath), os.ModePerm)
+			err := os.MkdirAll(filepath.Dir(targetPath), 0o700)
 			if err != nil {
 				return err
 			}
-			file, err := os.Create(targetPath)
+			// The extracted archive holds the TDLib session database, so the file
+			// must not be readable by other users.
+			file, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 			if err != nil {
 				return err
 			}
