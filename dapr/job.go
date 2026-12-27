@@ -300,17 +300,78 @@ func deleteJob(ctx context.Context, in *common.InvocationEvent) (out *common.Con
 //	return nil
 //}
 
+// Operator-set upper bounds for job-controlled numeric limits. A job payload
+// can never raise a limit above these values, so one bad or malicious job
+// cannot exhaust memory, allocate an oversized connection pool or start an
+// unbounded crawl. Adjust here, in one place, to change policy.
+const (
+	maxJobMaxDepth         = 10
+	maxJobConcurrency      = 32
+	maxJobMaxPosts         = 10000
+	maxJobMaxPages         = 108000 // matches the CLI --max-pages default
+	maxJobSampleSize       = 10000
+	maxJobMinChannelVideos = 10000
+)
+
+// clampJobInt clamps a job-provided integer limit to the operator-set maximum.
+// Non-positive job values are invalid: they fall back to the operator's CLI
+// value, or to the maximum when that CLI value is itself unbounded (<= 0, e.g.
+// the -1 default of --max-depth/--max-posts), so a job can never remove a
+// bound. Values above max are clamped to max. Every clamp is logged.
+func clampJobInt(name string, value, fallback, max int) int {
+	if value <= 0 {
+		if fallback >= 1 && fallback <= max {
+			log.Warn().Int("requested", value).Int("using", fallback).Str("limit", name).
+				Msg("Job provided non-positive limit; falling back to operator CLI value")
+			return fallback
+		}
+		log.Warn().Int("requested", value).Int("using", max).Str("limit", name).
+			Msg("Job provided non-positive limit and CLI value is unbounded; clamping to operator maximum")
+		return max
+	}
+	if value > max {
+		log.Warn().Int("requested", value).Int("clamped", max).Str("limit", name).
+			Msg("Job provided limit above operator maximum; clamping")
+		return max
+	}
+	return value
+}
+
+// clampJobInt64 is the int64 variant of clampJobInt.
+func clampJobInt64(name string, value, fallback, max int64) int64 {
+	if value <= 0 {
+		if fallback >= 1 && fallback <= max {
+			log.Warn().Int64("requested", value).Int64("using", fallback).Str("limit", name).
+				Msg("Job provided non-positive limit; falling back to operator CLI value")
+			return fallback
+		}
+		log.Warn().Int64("requested", value).Int64("using", max).Str("limit", name).
+			Msg("Job provided non-positive limit and CLI value is unbounded; clamping to operator maximum")
+		return max
+	}
+	if value > max {
+		log.Warn().Int64("requested", value).Int64("clamped", max).Str("limit", name).
+			Msg("Job provided limit above operator maximum; clamping")
+		return max
+	}
+	return value
+}
+
 // mergeConfigWithJobData merges CLI configuration with job data,
 // giving precedence to job data when provided, but falling back to CLI values
 func mergeConfigWithJobData(baseConfig common2.CrawlerConfig, jobData JobData) common2.CrawlerConfig {
 	mergedConfig := baseConfig // Start with CLI configuration
 
-	// Override with job data if provided (non-zero/non-empty values)
+	// Override with job data if provided (non-zero/non-empty values).
+	// Every job-controlled numeric limit is clamped to an operator-set maximum
+	// so a job payload can neither exhaust memory nor start unbounded crawls;
+	// invalid (non-positive) values fall back to the operator's CLI value, or to
+	// the field's maximum when the CLI value is itself unbounded (e.g. -1).
 	if jobData.MaxDepth != 0 {
-		mergedConfig.MaxDepth = jobData.MaxDepth
+		mergedConfig.MaxDepth = clampJobInt("max_depth", jobData.MaxDepth, baseConfig.MaxDepth, maxJobMaxDepth)
 	}
 	if jobData.Concurrency != 0 {
-		mergedConfig.Concurrency = jobData.Concurrency
+		mergedConfig.Concurrency = clampJobInt("concurrency", jobData.Concurrency, baseConfig.Concurrency, maxJobConcurrency)
 	}
 	if jobData.CrawlID != "" {
 		mergedConfig.CrawlID = jobData.CrawlID
@@ -325,13 +386,13 @@ func mergeConfigWithJobData(baseConfig common2.CrawlerConfig, jobData JobData) c
 		mergedConfig.SamplingMethod = jobData.SamplingMethod
 	}
 	if jobData.MinChannelVideos != 0 {
-		mergedConfig.MinChannelVideos = jobData.MinChannelVideos
+		mergedConfig.MinChannelVideos = clampJobInt64("min_channel_videos", jobData.MinChannelVideos, baseConfig.MinChannelVideos, maxJobMinChannelVideos)
 	}
 	if jobData.MaxPosts != 0 {
-		mergedConfig.MaxPosts = jobData.MaxPosts
+		mergedConfig.MaxPosts = clampJobInt("max_posts", jobData.MaxPosts, baseConfig.MaxPosts, maxJobMaxPosts)
 	}
 	if jobData.SampleSize != 0 {
-		mergedConfig.SampleSize = jobData.SampleSize
+		mergedConfig.SampleSize = clampJobInt("sample_size", jobData.SampleSize, baseConfig.SampleSize, maxJobSampleSize)
 	}
 	if !jobData.MinPostDate.IsZero() {
 		mergedConfig.MinPostDate = jobData.MinPostDate
@@ -346,7 +407,7 @@ func mergeConfigWithJobData(baseConfig common2.CrawlerConfig, jobData JobData) c
 		mergedConfig.TDLibDatabaseURLs = jobData.TDLibDatabaseURLs
 	}
 	if jobData.MaxPages != 0 {
-		mergedConfig.MaxPages = jobData.MaxPages
+		mergedConfig.MaxPages = clampJobInt("max_pages", jobData.MaxPages, baseConfig.MaxPages, maxJobMaxPages)
 	}
 
 	log.Debug().
@@ -481,10 +542,22 @@ func extractBaseJobType(jobType string) string {
 }
 
 // executeCrawlJob handles crawling jobs with platform-specific logic
+//
+// Crawl jobs are serialized: the connection pool is a process-wide singleton,
+// so overlapping jobs would share it and one job's deferred
+// crawl.CloseConnectionPool would tear the pool down under another running
+// job. Acquiring the crawl slot guarantees one crawl at a time and that pool
+// initialization and close are always paired within a single job.
 func executeCrawlJob(ctx context.Context, jobType string, jobData JobData) error {
 	log.Info().Msg("🚀 STARTING CRAWL JOB EXECUTION")
 	log.Info().Msgf("🏷️  Job Type: %s", jobType)
 	log.Info().Msgf("📅 Start Time: %s", time.Now().Format(time.RFC3339))
+
+	// Serialize crawl execution: wait for any previously running crawl job in
+	// this process to finish before touching the shared connection pool.
+	log.Info().Msg("🔒 Acquiring crawl execution slot (one crawl at a time per process)")
+	crawl.AcquireCrawlSlot()
+	defer crawl.ReleaseCrawlSlot()
 
 	// Step 1: Merge configurations
 	log.Info().Msg("🔧 Step 1: Merging CLI configuration with job data...")
@@ -629,6 +702,9 @@ func executeCrawlJob(ctx context.Context, jobType string, jobData JobData) error
 			log.Error().Err(err).Msg("❌ Failed to start file cleaner")
 			return err
 		}
+		// Stop the cleaner when the job ends so its goroutine cannot outlive
+		// the crawl that started it.
+		defer cleaner.Stop()
 		log.Info().Msg("✅ File cleaner started successfully")
 
 		// Initialize connection pool with an appropriate size

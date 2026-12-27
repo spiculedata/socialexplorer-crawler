@@ -142,6 +142,46 @@ func CloseConnectionPool() {
 	}
 }
 
+// Crawl execution slot. The connection pool is a process-wide singleton:
+// concurrent crawls would share it, and CloseConnectionPool tears it down for
+// every caller. Because of that only one crawl may run at a time in a single
+// process. Crawl jobs reserve the slot with AcquireCrawlSlot before
+// initializing the pool and release it with ReleaseCrawlSlot when the crawl
+// finishes, so one job can never initialize or close the pool underneath
+// another running job.
+var crawlSlot = make(chan struct{}, 1)
+
+// AcquireCrawlSlot blocks until the single crawl execution slot is available
+// and reserves it for the calling crawl. Callers must pair every call with
+// exactly one ReleaseCrawlSlot, typically via defer.
+func AcquireCrawlSlot() {
+	crawlSlot <- struct{}{}
+}
+
+// TryAcquireCrawlSlot attempts to reserve the single crawl execution slot
+// without blocking.
+//
+// Returns:
+//   - true if the slot was free and is now reserved by the caller
+//   - false if another crawl currently holds the slot
+func TryAcquireCrawlSlot() bool {
+	select {
+	case crawlSlot <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// ReleaseCrawlSlot releases the crawl execution slot previously reserved by
+// AcquireCrawlSlot or TryAcquireCrawlSlot. Releasing an unheld slot is a no-op.
+func ReleaseCrawlSlot() {
+	select {
+	case <-crawlSlot:
+	default:
+	}
+}
+
 // IsConnectionPoolInitialized checks if the global connection pool has been
 // initialized and is available for use.
 //
