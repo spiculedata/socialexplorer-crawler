@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"time"
 
 	daprc "github.com/dapr/go-sdk/client"
 	"github.com/dapr/go-sdk/service/common"
 	daprs "github.com/dapr/go-sdk/service/grpc"
+	"github.com/researchaccelerator-hub/telegram-scraper/dapr"
 	"github.com/rs/zerolog/log"
+	"google.golang.org/grpc"
 )
 
 // PubSubClient provides an abstraction over Dapr PubSub functionality
@@ -260,10 +263,18 @@ func (p *PubSubClient) StartServer(ctx context.Context) error {
 		return nil
 	}
 
-	server, err := daprs.NewService(p.appPort)
+	// Bind to the loopback interface only and require the app API token when
+	// APP_API_TOKEN is configured: the sidecar shares the network namespace, so
+	// remote callers are untrusted.
+	addr, err := dapr.LoopbackAddressFromString(p.appPort)
 	if err != nil {
-		return fmt.Errorf("failed to create Dapr service: %w", err)
+		return fmt.Errorf("failed to resolve Dapr app address: %w", err)
 	}
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("failed to listen on %s: %w", addr, err)
+	}
+	server := daprs.NewServiceWithListener(lis, grpc.ChainUnaryInterceptor(dapr.AppAPITokenUnaryInterceptor))
 
 	// Register all subscriptions
 	for topic, handler := range p.subscriptions {

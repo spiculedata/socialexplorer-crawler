@@ -44,37 +44,44 @@ var (
 	logLevel          string   // Logging level
 	tdlibVerbosity    int      // TDLib verbosity level
 	skipMediaDownload bool     // Flag to skip media downloads
+	pprofEnabled      bool     // Whether the pprof profiling server is enabled
 )
+
+// startProfilingServer serves the pprof endpoints on the loopback interface.
+//
+// The endpoints are only useful for local diagnosis, but they are dangerous
+// when exposed: /debug/pprof/cmdline echoes the command-line arguments (which
+// may contain secrets such as --youtube-api-key), and /profile and /trace let
+// a remote caller burn CPU. The server is therefore off unless --pprof is
+// passed, and even then it is bound to 127.0.0.1 only.
+func startProfilingServer() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+
+	addr := "127.0.0.1:6060"
+	server := &http.Server{
+		Addr:    addr,
+		Handler: mux,
+	}
+	log.Info().Str("addr", addr).Msg("Profiling endpoints enabled (loopback only) at http://127.0.0.1:6060/debug/pprof/")
+
+	// Start the HTTP server.
+	go func() {
+		if err := server.ListenAndServe(); err != nil {
+			log.Error().Msgf("Could not start profiling server: %s\n", err)
+		}
+	}()
+}
 
 func main() {
 	// Set up the logger with a default level
 	// The actual level will be configured in PersistentPreRunE
 	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
 	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339})
-
-	// TODO: Remove after identifying memory leak
-
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("/debug/pprof/", pprof.Index)
-	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
-	log.Info().Msg("Starting server on :6060")
-	log.Info().Msg("Profiling endpoints are available at http://localhost:6060/debug/pprof/")
-
-	server := &http.Server{
-		Addr:    ":6060",
-		Handler: mux,
-	}
-
-	// Start the HTTP server.
-	go func() {
-		if err := server.ListenAndServe(); err != nil {
-			log.Error().Msgf("Could not start server: %s\n", err)
-		}
-	}()
 
 	// Initialize and execute the root command
 	if err := rootCmd.Execute(); err != nil {
@@ -464,6 +471,12 @@ Examples:
 			log.Debug().Msg("No explicit execution mode set, will use legacy auto-detection")
 		}
 
+		// Profiling is opt-in: only start the pprof server when --pprof is
+		// passed, and even then keep it on the loopback interface.
+		if pprofEnabled {
+			startProfilingServer()
+		}
+
 		log.Info().Msg("Configuration loaded successfully")
 		return nil
 	},
@@ -736,6 +749,7 @@ func init() {
 	rootCmd.PersistentFlags().IntVar(&crawlerCfg.MaxPages, "max-pages", 108000, "The maximum number of pages/channels to crawl")
 	rootCmd.PersistentFlags().IntVar(&tdlibVerbosity, "tdlib-verbosity", 1, "TDLib verbosity level (0-10, where 10 is most verbose)")
 	rootCmd.PersistentFlags().BoolVar(&skipMediaDownload, "skip-media", false, "Skip downloading media files (thumbnails, videos, etc.)")
+	rootCmd.PersistentFlags().BoolVar(&pprofEnabled, "pprof", false, "Enable the pprof profiling server (bound to 127.0.0.1:6060)")
 	rootCmd.PersistentFlags().StringVar(&crawlerCfg.YouTubeAPIKey, "youtube-api-key", "", "API key for YouTube Data API")
 	rootCmd.PersistentFlags().StringVar(&crawlerCfg.Platform, "platform", "telegram", "Platform to crawl (telegram, youtube)")
 	rootCmd.PersistentFlags().StringVar(&crawlerCfg.SamplingMethod, "sampling", "channel", "Sampling method: channel, random, random-walk, snowball")

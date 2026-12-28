@@ -53,9 +53,14 @@ func handler(w http.ResponseWriter, r *http.Request) {
 func StartDaprStandaloneMode(urlList []string, urlFile string, crawlerCfg common.CrawlerConfig, generateCode bool) {
 	log.Info().Msg("Starting crawler in standalone mode")
 
-	http.HandleFunc("/", handler)
+	// Bind to the loopback interface only: the Dapr sidecar shares the network
+	// namespace with this process, so anything that connects from elsewhere is
+	// an untrusted caller.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", handler)
+	httpServer := &http.Server{Addr: LoopbackAddress(6481), Handler: mux}
 	go func() {
-		if err := http.ListenAndServe(":6481", nil); err != nil {
+		if err := httpServer.ListenAndServe(); err != nil {
 			// Log the error and exit the application if the server fails to start
 			fmt.Printf("Failed to start server: %v\n", err)
 			return

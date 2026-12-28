@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/researchaccelerator-hub/telegram-scraper/telegramhelper"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/anypb"
 )
 
@@ -67,12 +69,18 @@ func StartDaprMode(crawlerCfg common2.CrawlerConfig) {
 	}
 	log.Info().Msg("📦 Application state initialized with base configuration")
 
-	// Create a new Dapr service
-	port := fmt.Sprintf(":%d", crawlerCfg.DaprPort)
-	log.Info().Msgf("🌐 Creating DAPR gRPC service on port %s", port)
-	server, err := daprs.NewService(port)
+	// Create a new Dapr service. Bind to the loopback interface only: the Dapr
+	// sidecar shares the network namespace with this process, so anything that
+	// connects from elsewhere is an untrusted caller.
+	port := LoopbackAddress(crawlerCfg.DaprPort)
+	log.Info().Msgf("🌐 Creating DAPR gRPC service on %s (loopback only)", port)
+	lis, err := net.Listen("tcp", port)
 	if err != nil {
-		log.Fatal().Err(err).Msg("❌ Failed to start DAPR gRPC server")
+		log.Fatal().Err(err).Msg("❌ Failed to bind DAPR gRPC listener")
+	}
+	server := daprs.NewServiceWithListener(lis, grpc.ChainUnaryInterceptor(AppAPITokenUnaryInterceptor))
+	if !AppAPITokenConfigured() {
+		log.Warn().Msg("⚠️ APP_API_TOKEN is not set; Dapr calls are accepted without authentication")
 	}
 	log.Info().Msg("✅ DAPR gRPC service created successfully")
 
