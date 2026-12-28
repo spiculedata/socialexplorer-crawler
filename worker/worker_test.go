@@ -1,11 +1,13 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/researchaccelerator-hub/telegram-scraper/common"
 	"github.com/researchaccelerator-hub/telegram-scraper/distributed"
@@ -73,7 +75,6 @@ func TestProcessWorkItem(t *testing.T) {
 				Depth:    1,
 				CrawlID:  "test-crawl",
 				Config: distributed.WorkItemConfig{
-					StorageRoot: "/tmp/test",
 					Concurrency: 1,
 				},
 			},
@@ -89,7 +90,7 @@ func TestProcessWorkItem(t *testing.T) {
 				Depth:    1,
 				CrawlID:  "test-crawl",
 				Config: distributed.WorkItemConfig{
-					StorageRoot: "/tmp/test",
+					Concurrency: 1,
 				},
 			},
 			expectError:    false, // Structure is valid, processing would fail
@@ -232,12 +233,13 @@ func TestGetStatus(t *testing.T) {
 func TestWorkItemConfigToCrawlerConfig(t *testing.T) {
 	worker := &Worker{
 		config: common.CrawlerConfig{
-			Platform: "telegram",
+			Platform:      "telegram",
+			StorageRoot:   "/safe/worker-root",
+			YouTubeAPIKey: "worker-owned-key",
 		},
 	}
 
 	workConfig := distributed.WorkItemConfig{
-		StorageRoot:       "/tmp/test",
 		Concurrency:       4,
 		Timeout:           60,
 		MaxComments:       100,
@@ -247,12 +249,13 @@ func TestWorkItemConfigToCrawlerConfig(t *testing.T) {
 		MinUsers:          10,
 		CrawlLabel:        "test-crawl",
 		SkipMediaDownload: true,
-		YouTubeAPIKey:     "test-api-key",
 	}
 
 	crawlerConfig := worker.workItemConfigToCrawlerConfig(workConfig)
 
-	assert.Equal(t, workConfig.StorageRoot, crawlerConfig.StorageRoot)
+	// The storage root and API key always come from the worker's own
+	// configuration, never from the pub/sub message.
+	assert.Equal(t, worker.config.StorageRoot, crawlerConfig.StorageRoot)
 	assert.Equal(t, workConfig.Concurrency, crawlerConfig.Concurrency)
 	assert.Equal(t, workConfig.Timeout, crawlerConfig.Timeout)
 	assert.Equal(t, worker.config.Platform, crawlerConfig.Platform)
@@ -263,7 +266,53 @@ func TestWorkItemConfigToCrawlerConfig(t *testing.T) {
 	assert.Equal(t, workConfig.MinUsers, crawlerConfig.MinUsers)
 	assert.Equal(t, workConfig.CrawlLabel, crawlerConfig.CrawlLabel)
 	assert.Equal(t, workConfig.SkipMediaDownload, crawlerConfig.SkipMediaDownload)
-	assert.Equal(t, workConfig.YouTubeAPIKey, crawlerConfig.YouTubeAPIKey)
+	assert.Equal(t, worker.config.YouTubeAPIKey, crawlerConfig.YouTubeAPIKey)
+}
+
+// TestWorkItemCannotChangeStorageRoot verifies that a forged pub/sub message
+// cannot redirect the worker's storage root or inject an API key: those
+// values are taken only from the worker's own configuration.
+func TestWorkItemCannotChangeStorageRoot(t *testing.T) {
+	worker := &Worker{
+		config: common.CrawlerConfig{
+			Platform:      "telegram",
+			StorageRoot:   "/safe/worker-root",
+			YouTubeAPIKey: "worker-owned-key",
+		},
+	}
+
+	// A malicious publisher sends a work item carrying its own storage root
+	// and API key. Note the legacy field names: a message produced by an old
+	// orchestrator (or an attacker) may still contain them.
+	payload := []byte(`{
+		"id": "evil-item",
+		"url": "https://t.me/testchannel",
+		"platform": "telegram",
+		"crawl_id": "evil-crawl",
+		"depth": 0,
+		"config": {
+			"storage_root": "/attacker/controlled/path",
+			"youtube_api_key": "attacker-key",
+			"concurrency": 2
+		}
+	}`)
+
+	var item distributed.WorkItem
+	require.NoError(t, json.Unmarshal(payload, &item))
+	require.NoError(t, item.Validate())
+
+	crawlerConfig := worker.workItemConfigToCrawlerConfig(item.Config)
+
+	assert.Equal(t, "/safe/worker-root", crawlerConfig.StorageRoot,
+		"a work item must not be able to change the worker's storage root")
+	assert.Equal(t, "worker-owned-key", crawlerConfig.YouTubeAPIKey,
+		"a work item must not be able to inject an API key")
+
+	// The serialized config must not carry either field onward.
+	serialized, err := json.Marshal(crawlerConfig)
+	require.NoError(t, err)
+	assert.NotContains(t, string(serialized), "/attacker/controlled/path")
+	assert.NotContains(t, string(serialized), "attacker-key")
 }
 
 // TestCrawlProcessor tests the crawl processor
@@ -349,7 +398,6 @@ func BenchmarkWorkItemConfigConversion(b *testing.B) {
 	}
 
 	workConfig := distributed.WorkItemConfig{
-		StorageRoot: "/tmp/bench",
 		Concurrency: 4,
 		Timeout:     30,
 	}

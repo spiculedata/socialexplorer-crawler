@@ -9,7 +9,6 @@ import (
 
 func TestNewWorkItem(t *testing.T) {
 	config := WorkItemConfig{
-		StorageRoot: "/tmp/test",
 		Concurrency: 2,
 		Timeout:     30,
 	}
@@ -114,7 +113,7 @@ func TestWorkItemValidation(t *testing.T) {
 				Platform: "telegram",
 				CrawlID:  "test-crawl",
 				Config: WorkItemConfig{
-					StorageRoot: "/tmp/test",
+					Concurrency: 1,
 				},
 			},
 			wantErr: false,

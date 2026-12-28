@@ -1,3 +1,12 @@
+# Redis pub/sub component.
+#
+# Security notes:
+#   - The Redis password is no longer hardcoded (it was `redisPassword: ""`):
+#     it is read from the secret store referenced by `auth.secretStore`.
+#     Provide REDIS_PASSWORD in the sidecar environment (see secret-store.yaml).
+#   - `scopes` limits which Dapr app IDs may use this component.
+#   - `allowedTopics` plus the publishing/subscription scopes restrict the
+#     component to the crawler's four topics only.
 apiVersion: dapr.io/v1alpha1
 kind: Component
 metadata:
@@ -9,6 +18,19 @@ spec:
   - name: redisHost
     value: localhost:6379
   - name: redisPassword
-    value: ""
+    secretKeyRef:
+      name: redisPassword
   - name: enableTLS
-    value: false
+    value: "false"
+  # Restrict the component to the crawler topics (distributed/messages.go).
+  - name: allowedTopics
+    value: "crawl-work-queue,crawl-results,worker-status,orchestrator-commands"
+  - name: publishingScopes
+    value: "telegram-scraper=crawl-work-queue,crawl-results,worker-status,orchestrator-commands;distributed-scheduler=crawl-work-queue,crawl-results,worker-status,orchestrator-commands"
+  - name: subscriptionScopes
+    value: "telegram-scraper=crawl-work-queue,crawl-results,worker-status,orchestrator-commands;distributed-scheduler=crawl-work-queue,crawl-results,worker-status,orchestrator-commands"
+auth:
+  secretStore: localsecret
+scopes:
+  - telegram-scraper
+  - distributed-scheduler

@@ -1,3 +1,8 @@
+# Local filesystem binding for crawl output.
+#
+# `scopes` limits which Dapr app IDs may use this component. The rootPath is
+# a local-development default; set STORAGE_ROOT/`--storage-root` for real
+# deployments and keep the directory owner-only.
 apiVersion: dapr.io/v1alpha1
 kind: Component
 metadata:
@@ -8,5 +13,6 @@ spec:
   metadata:
   - name: rootPath
     value: "/tmp/dapr/crawls"
-
-
+scopes:
+  - telegram-scraper
+  - distributed-scheduler

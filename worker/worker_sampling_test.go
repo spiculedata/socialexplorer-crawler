@@ -18,46 +18,38 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 		{
 			name: "basic sampling configuration",
 			workItemConfig: distributed.WorkItemConfig{
-				StorageRoot:      "/tmp/test",
 				Concurrency:      2,
 				Timeout:          30,
 				SamplingMethod:   "random",
 				MinChannelVideos: 25,
-				YouTubeAPIKey:    "test-api-key",
 			},
 			workerPlatform: "youtube",
 			expectedConfig: common.CrawlerConfig{
-				StorageRoot:      "/tmp/test",
 				Concurrency:      2,
 				Timeout:          30,
 				Platform:         "youtube",
 				SamplingMethod:   "random",
 				MinChannelVideos: 25,
-				YouTubeAPIKey:    "test-api-key",
 			},
 		},
 		{
 			name: "snowball sampling configuration",
 			workItemConfig: distributed.WorkItemConfig{
-				StorageRoot:      "/tmp/snowball",
 				Concurrency:      4,
 				Timeout:          60,
 				SamplingMethod:   "snowball",
 				MinChannelVideos: 100,
-				YouTubeAPIKey:    "snowball-key",
 				MaxComments:      50,
 				MaxPosts:         200,
 				MaxDepth:         3,
 			},
 			workerPlatform: "youtube",
 			expectedConfig: common.CrawlerConfig{
-				StorageRoot:      "/tmp/snowball",
 				Concurrency:      4,
 				Timeout:          60,
 				Platform:         "youtube",
 				SamplingMethod:   "snowball",
 				MinChannelVideos: 100,
-				YouTubeAPIKey:    "snowball-key",
 				MaxComments:      50,
 				MaxPosts:         200,
 				MaxDepth:         3,
@@ -66,7 +58,6 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 		{
 			name: "telegram channel sampling",
 			workItemConfig: distributed.WorkItemConfig{
-				StorageRoot:      "/tmp/telegram",
 				Concurrency:      1,
 				Timeout:          45,
 				SamplingMethod:   "channel",
@@ -75,7 +66,6 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 			},
 			workerPlatform: "telegram",
 			expectedConfig: common.CrawlerConfig{
-				StorageRoot:      "/tmp/telegram",
 				Concurrency:      1,
 				Timeout:          45,
 				Platform:         "telegram",
@@ -87,7 +77,6 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 		{
 			name: "complete configuration with all fields",
 			workItemConfig: distributed.WorkItemConfig{
-				StorageRoot:       "/tmp/complete",
 				Concurrency:       8,
 				Timeout:           90,
 				MinPostDate:       time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -102,13 +91,11 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 				MinUsers:          50,
 				CrawlLabel:        "complete-test",
 				SkipMediaDownload: true,
-				YouTubeAPIKey:     "complete-key",
 				SamplingMethod:    "random",
 				MinChannelVideos:  75,
 			},
 			workerPlatform: "youtube",
 			expectedConfig: common.CrawlerConfig{
-				StorageRoot:       "/tmp/complete",
 				Concurrency:       8,
 				Timeout:           90,
 				Platform:          "youtube",
@@ -124,7 +111,6 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 				MinUsers:          50,
 				CrawlLabel:        "complete-test",
 				SkipMediaDownload: true,
-				YouTubeAPIKey:     "complete-key",
 				SamplingMethod:    "random",
 				MinChannelVideos:  75,
 			},
@@ -143,9 +129,6 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 			result := worker.workItemConfigToCrawlerConfig(tt.workItemConfig)
 
 			// Verify all fields are correctly converted
-			if result.StorageRoot != tt.expectedConfig.StorageRoot {
-				t.Errorf("StorageRoot: expected %s, got %s", tt.expectedConfig.StorageRoot, result.StorageRoot)
-			}
 			if result.Concurrency != tt.expectedConfig.Concurrency {
 				t.Errorf("Concurrency: expected %d, got %d", tt.expectedConfig.Concurrency, result.Concurrency)
 			}
@@ -160,9 +143,6 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 			}
 			if result.MinChannelVideos != tt.expectedConfig.MinChannelVideos {
 				t.Errorf("MinChannelVideos: expected %d, got %d", tt.expectedConfig.MinChannelVideos, result.MinChannelVideos)
-			}
-			if result.YouTubeAPIKey != tt.expectedConfig.YouTubeAPIKey {
-				t.Errorf("YouTubeAPIKey: expected %s, got %s", tt.expectedConfig.YouTubeAPIKey, result.YouTubeAPIKey)
 			}
 			if result.MaxComments != tt.expectedConfig.MaxComments {
 				t.Errorf("MaxComments: expected %d, got %d", tt.expectedConfig.MaxComments, result.MaxComments)
@@ -183,7 +163,6 @@ func TestWorkItemConfigToCrawlerConfigSampling(t *testing.T) {
 func TestWorkItemConfigToCrawlerConfigEmptyFields(t *testing.T) {
 	// Test with minimal configuration to ensure defaults are handled correctly
 	workItemConfig := distributed.WorkItemConfig{
-		StorageRoot: "/tmp/minimal",
 		Concurrency: 1,
 	}
 
@@ -222,7 +201,6 @@ func TestWorkItemConfigSamplingMethodValues(t *testing.T) {
 	for _, method := range samplingMethods {
 		t.Run("method_"+method, func(t *testing.T) {
 			workItemConfig := distributed.WorkItemConfig{
-				StorageRoot:      "/tmp/test",
 				SamplingMethod:   method,
 				MinChannelVideos: 30,
 			}
@@ -249,7 +227,6 @@ func TestWorkItemConfigMinChannelVideosTypes(t *testing.T) {
 	for _, value := range testValues {
 		t.Run("min_videos_"+string(rune(value+48)), func(t *testing.T) {
 			workItemConfig := distributed.WorkItemConfig{
-				StorageRoot:      "/tmp/test",
 				MinChannelVideos: value,
 			}
 

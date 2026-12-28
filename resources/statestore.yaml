@@ -1,3 +1,9 @@
+# Redis state store component (distributed-mode resources path).
+#
+# The Redis password is read from the secret store referenced by
+# `auth.secretStore` instead of being hardcoded empty; `scopes` limits which
+# Dapr app IDs may use this component. Provide REDIS_PASSWORD in the sidecar
+# environment (see secret-store.yaml).
 apiVersion: dapr.io/v1alpha1
 kind: Component
 metadata:
@@ -9,6 +15,14 @@ spec:
   - name: redisHost
     value: localhost:6379
   - name: redisPassword
-    value: ""
+    secretKeyRef:
+      name: redisPassword
+  - name: enableTLS
+    value: "false"
   - name: actorStateStore
     value: "true"
+auth:
+  secretStore: localsecret
+scopes:
+  - telegram-scraper
+  - distributed-scheduler

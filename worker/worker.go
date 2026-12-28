@@ -385,18 +385,24 @@ func (w *Worker) processTelegramChannel(ctx context.Context, page *state.Page, i
 	// Convert work item config to crawler config
 	crawlCfg := w.workItemConfigToCrawlerConfig(item.Config)
 
+	// Security: the storage root always comes from this worker's own
+	// operator-supplied configuration, never from the pub/sub message. A
+	// forged work item must not be able to direct where session data and
+	// crawl output are written.
+	storageRoot := w.config.StorageRoot
+
 	// Use the existing connection pool for processing
 	if crawl.IsConnectionPoolInitialized() {
 		log.Debug().Str("url", page.URL).Msg("Using connection pool for Telegram processing")
-		return crawl.RunForChannelWithPool(ctx, page, item.Config.StorageRoot, w.stateManager, crawlCfg)
+		return crawl.RunForChannelWithPool(ctx, page, storageRoot, w.stateManager, crawlCfg)
 	} else {
 		// Fallback to creating a single connection
 		log.Debug().Str("url", page.URL).Msg("Creating single connection for Telegram processing")
-		connect, err := crawl.Connect(item.Config.StorageRoot, crawlCfg)
+		connect, err := crawl.Connect(storageRoot, crawlCfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create Telegram connection: %w", err)
 		}
-		return crawl.RunForChannel(connect, page, item.Config.StorageRoot, w.stateManager, crawlCfg)
+		return crawl.RunForChannel(connect, page, storageRoot, w.stateManager, crawlCfg)
 	}
 }
 
@@ -409,8 +415,11 @@ func (w *Worker) processYouTubeChannel(ctx context.Context, page *state.Page, it
 
 // workItemConfigToCrawlerConfig converts distributed WorkItemConfig to common.CrawlerConfig
 func (w *Worker) workItemConfigToCrawlerConfig(config distributed.WorkItemConfig) common.CrawlerConfig {
+	// The storage root and API key are taken from the worker's own
+	// configuration, not the work item: pub/sub messages are untrusted and
+	// must not control where data is written or carry credentials.
 	return common.CrawlerConfig{
-		StorageRoot:       config.StorageRoot,
+		StorageRoot:       w.config.StorageRoot,
 		Concurrency:       config.Concurrency,
 		Timeout:           config.Timeout,
 		Platform:          w.config.Platform,
@@ -426,7 +435,7 @@ func (w *Worker) workItemConfigToCrawlerConfig(config distributed.WorkItemConfig
 		MinUsers:          config.MinUsers,
 		CrawlLabel:        config.CrawlLabel,
 		SkipMediaDownload: config.SkipMediaDownload,
-		YouTubeAPIKey:     config.YouTubeAPIKey,
+		YouTubeAPIKey:     w.config.YouTubeAPIKey,
 		SamplingMethod:    config.SamplingMethod,
 		MinChannelVideos:  config.MinChannelVideos,
 	}

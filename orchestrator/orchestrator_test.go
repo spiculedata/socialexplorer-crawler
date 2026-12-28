@@ -1,6 +1,9 @@
 package orchestrator
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -61,7 +64,12 @@ func TestCreateWorkItem(t *testing.T) {
 	assert.Equal(t, 1, workItem.Depth)
 	assert.Equal(t, "test-crawl-id", workItem.CrawlID)
 	assert.Equal(t, "telegram", workItem.Platform)
-	assert.Equal(t, orchestrator.config.StorageRoot, workItem.Config.StorageRoot)
+	// The storage root must never be propagated into pub/sub work items:
+	// the JSON payload should not contain the storage_root key at all.
+	serialized, err := json.Marshal(workItem.Config)
+	assert.NoError(t, err)
+	assert.NotContains(t, string(serialized), "storage_root")
+	assert.NotContains(t, string(serialized), "youtube_api_key")
 	assert.Equal(t, orchestrator.config.Concurrency, workItem.Config.Concurrency)
 	assert.Equal(t, orchestrator.config.Timeout, workItem.Config.Timeout)
 	assert.Equal(t, orchestrator.config.MaxComments, workItem.Config.MaxComments)
@@ -348,4 +356,83 @@ func BenchmarkGetStatus(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		orchestrator.GetStatus()
 	}
+}
+// TestWorkerRegistryBounded verifies that the worker registry cannot grow
+// without bound from unauthenticated pub/sub status messages: once the cap is
+// reached, status from unknown workers is ignored.
+func TestWorkerRegistryBounded(t *testing.T) {
+	orchestrator := &Orchestrator{
+		workers: make(map[string]*WorkerInfo),
+	}
+
+	ctx := context.Background()
+
+	for i := 0; i < maxRegisteredWorkers; i++ {
+		msg := distributed.StatusMessage{
+			MessageType: distributed.MessageTypeHeartbeat,
+			WorkerID:    fmt.Sprintf("worker-%d", i),
+			Status:      distributed.WorkerStatusIdle,
+			Timestamp:   time.Now(),
+		}
+		assert.NoError(t, msg.Validate())
+		assert.NoError(t, orchestrator.handleStatusMessage(ctx, msg))
+	}
+
+	assert.Len(t, orchestrator.workers, maxRegisteredWorkers)
+
+	// One more unique worker must not grow the registry.
+	msg := distributed.StatusMessage{
+		MessageType: distributed.MessageTypeHeartbeat,
+		WorkerID:    "intruder-worker",
+		Status:      distributed.WorkerStatusIdle,
+		Timestamp:   time.Now(),
+	}
+	assert.NoError(t, orchestrator.handleStatusMessage(ctx, msg))
+	assert.Len(t, orchestrator.workers, maxRegisteredWorkers)
+	assert.NotContains(t, orchestrator.workers, "intruder-worker")
+
+	// Existing workers must still be updated.
+	heartbeat := distributed.StatusMessage{
+		MessageType:     distributed.MessageTypeHeartbeat,
+		WorkerID:        "worker-0",
+		Status:          distributed.WorkerStatusBusy,
+		TasksProcessed:  7,
+		TasksSuccess:    6,
+		TasksError:      1,
+		CurrentWork:     stringPtr("work-item-1"),
+		Timestamp: time.Now(),
+	}
+	assert.NoError(t, orchestrator.handleStatusMessage(ctx, heartbeat))
+	worker, exists := orchestrator.workers["worker-0"]
+	assert.True(t, exists)
+	assert.Equal(t, distributed.WorkerStatusBusy, worker.Status)
+	assert.Equal(t, 7, worker.TasksTotal)
+}
+
+// TestWorkerRegistryPrunesStaleWorkers verifies that workers unseen for
+// longer than the prune timeout are removed from the registry.
+func TestWorkerRegistryPrunesStaleWorkers(t *testing.T) {
+	orchestrator := &Orchestrator{
+		workers: make(map[string]*WorkerInfo),
+	}
+
+	orchestrator.workers["stale-worker"] = &WorkerInfo{
+		ID:       "stale-worker",
+		Status:   distributed.WorkerStatusIdle,
+		LastSeen: time.Now().Add(-2 * workerPruneTimeout),
+	}
+	orchestrator.workers["fresh-worker"] = &WorkerInfo{
+		ID:       "fresh-worker",
+		Status:   distributed.WorkerStatusIdle,
+		LastSeen: time.Now(),
+	}
+
+	orchestrator.checkWorkerHealth(context.Background())
+
+	assert.NotContains(t, orchestrator.workers, "stale-worker")
+	assert.Contains(t, orchestrator.workers, "fresh-worker")
+}
+
+func stringPtr(s string) *string {
+	return &s
 }

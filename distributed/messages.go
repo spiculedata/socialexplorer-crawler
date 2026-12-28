@@ -85,9 +85,13 @@ type WorkItem struct {
 	TraceID     string                 `json:"trace_id,omitempty"`
 }
 
-// WorkItemConfig contains crawl-specific configuration for a work item
+// WorkItemConfig contains crawl-specific configuration for a work item.
+//
+// Security note: this struct is serialized into pub/sub messages that anyone
+// with access to the message broker can read or forge. It must never carry
+// credentials (API keys) or infrastructure paths (storage roots); workers
+// take those values from their own operator-supplied configuration.
 type WorkItemConfig struct {
-	StorageRoot       string    `json:"storage_root"`
 	Concurrency       int       `json:"concurrency"`
 	Timeout           int       `json:"timeout"`
 	MinPostDate       time.Time `json:"min_post_date,omitempty"`
@@ -102,7 +106,6 @@ type WorkItemConfig struct {
 	MinUsers          int       `json:"min_users"`
 	CrawlLabel        string    `json:"crawl_label,omitempty"`
 	SkipMediaDownload bool      `json:"skip_media_download"`
-	YouTubeAPIKey     string    `json:"youtube_api_key,omitempty"`
 	SamplingMethod    string    `json:"sampling_method,omitempty"`
 	MinChannelVideos  int64     `json:"min_channel_videos,omitempty"`
 }

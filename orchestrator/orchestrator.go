@@ -278,8 +278,10 @@ func (o *Orchestrator) distributeWork(ctx context.Context) error {
 
 // createWorkItem creates a work item from a state page
 func (o *Orchestrator) createWorkItem(page *state.Page) distributed.WorkItem {
+	// Note: the storage root and API credentials are deliberately excluded
+	// from work items. Workers use their own operator-supplied configuration
+	// for those values; pub/sub messages must not carry paths or secrets.
 	config := distributed.WorkItemConfig{
-		StorageRoot:       o.config.StorageRoot,
 		Concurrency:       o.config.Concurrency,
 		Timeout:           o.config.Timeout,
 		MinPostDate:       o.config.MinPostDate,
@@ -294,7 +296,6 @@ func (o *Orchestrator) createWorkItem(page *state.Page) distributed.WorkItem {
 		MinUsers:          o.config.MinUsers,
 		CrawlLabel:        o.config.CrawlLabel,
 		SkipMediaDownload: o.config.SkipMediaDownload,
-		YouTubeAPIKey:     o.config.YouTubeAPIKey,
 		SamplingMethod:    o.config.SamplingMethod,
 		MinChannelVideos:  o.config.MinChannelVideos,
 	}
@@ -415,6 +416,16 @@ func (o *Orchestrator) processDiscoveredPages(discoveredPages []distributed.Disc
 	return nil
 }
 
+// maxRegisteredWorkers bounds the worker registry. The workers map grows per
+// unique worker ID from unauthenticated pub/sub status messages; without a
+// cap, anyone who can publish to the status topic can grow it without bound
+// (memory exhaustion on the orchestrator).
+const maxRegisteredWorkers = 1000
+
+// workerPruneTimeout is how long an offline/unseen worker is kept in the
+// registry before it is removed to make room for new workers.
+const workerPruneTimeout = 30 * time.Minute
+
 // handleStatusMessage processes worker status updates
 func (o *Orchestrator) handleStatusMessage(ctx context.Context, message distributed.StatusMessage) error {
 	o.mu.Lock()
@@ -423,6 +434,14 @@ func (o *Orchestrator) handleStatusMessage(ctx context.Context, message distribu
 	// Update or create worker info
 	worker, exists := o.workers[message.WorkerID]
 	if !exists {
+		// Bound the registry: reject new workers once the cap is reached.
+		if len(o.workers) >= maxRegisteredWorkers {
+			log.Warn().
+				Str("worker_id", message.WorkerID).
+				Int("max_workers", maxRegisteredWorkers).
+				Msg("Worker registry full, ignoring status from unknown worker")
+			return nil
+		}
 		worker = &WorkerInfo{
 			ID: message.WorkerID,
 		}
@@ -507,6 +526,18 @@ func (o *Orchestrator) checkWorkerHealth(ctx context.Context) {
 
 			worker.Status = distributed.WorkerStatusOffline
 			failedWorkers = append(failedWorkers, workerID)
+		}
+
+		// Prune entries that have been gone far longer than the failure
+		// threshold so the registry cannot grow without bound. Work from
+		// such workers was already marked failed and reassigned above.
+		if now.Sub(worker.LastSeen) > workerPruneTimeout {
+			log.Info().
+				Str("worker_id", workerID).
+				Time("last_seen", worker.LastSeen).
+				Msg("Pruning stale worker from registry")
+			delete(o.workers, workerID)
+			continue
 		}
 	}
 
